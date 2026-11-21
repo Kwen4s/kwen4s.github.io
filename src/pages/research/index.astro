@@ -38,10 +38,18 @@ const papers: {
 
 const competitions: {
   name: string;
-  project: string;
+  project?: string;
   level: string;
   yearMonth: string; // 格式 '2024-11'
+  date?: string;
 }[] = [
+  {
+    name: '“华为杯”第八届中国研究生人工智能创新大赛',
+    project: '多模态短剧高光检测智能体',
+    level: '国家二等奖',
+    yearMonth: '2026-10',
+    date: '2026-10-23',
+  },
   {
     name: '“华为杯”第二十一届中国研究生数学建模竞赛',
     project: '高速公路应急车道紧急启用模型',
@@ -134,9 +142,10 @@ const yearMonths = [...ymGroups.keys()].sort((a, b) => b.localeCompare(a));
                       <div class="card-icon">🏆</div>
                       <div class="card-body">
                         <h3 class="card-title">{item.data.name}</h3>
-                        <p class="card-project">{item.data.project}</p>
+                        {item.data.project && <p class="card-project">{item.data.project}</p>}
                         <div class="card-meta">
                           <span class="meta-tag comp-level">{item.data.level}</span>
+                          {item.data.date && <span class="meta-tag comp-date">{item.data.date}</span>}
                         </div>
                       </div>
                     </div>
@@ -331,6 +340,11 @@ const yearMonths = [...ymGroups.keys()].sort((a, b) => b.localeCompare(a));
   .meta-tag.comp-level {
     background: #fef3c7;
     color: #b45309;
+  }
+
+  .meta-tag.comp-date {
+    background: #f3f4f6;
+    color: #4b5563;
   }
 
   .meta-tag.link-tag {
