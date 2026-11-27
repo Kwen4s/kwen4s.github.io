@@ -16,18 +16,25 @@ const { nodes } = Astro.props;
 <ul class="folder-tree">
 	{nodes.map(({ name, path, count, children }) => (
 		<li>
-			<button
-				class="category-link"
-				type="button"
-				data-category={path}
-				aria-pressed="false"
-				aria-expanded={children.length ? 'false' : undefined}
-			>
-				<span class="folder-name">{name}</span>
-				<span class="category-count">{count}</span>
-			</button>
+			<div class="folder-row">
+				<button class="category-link" type="button" data-category={path} aria-pressed="false">
+					<span>{name}</span><span class="category-count">{count}</span>
+				</button>
+				{children.length > 0 && (
+					<button
+						class="folder-toggle"
+						type="button"
+						aria-label={`${name}子分类`}
+						aria-expanded="false"
+						aria-controls={`folder-${encodeURIComponent(path)}`}
+						data-toggle={path}
+					><span aria-hidden="true"></span></button>
+				)}
+			</div>
 			{children.length > 0 && (
-				<div class="nested-folders" hidden><Astro.self nodes={children} /></div>
+				<div class="nested-folders" id={`folder-${encodeURIComponent(path)}`} hidden>
+					<Astro.self nodes={children} />
+				</div>
 			)}
 		</li>
 	))}
@@ -35,16 +42,27 @@ const { nodes } = Astro.props;
 
 <style>
 	.folder-tree { list-style: none; margin: 0; padding: 0; }
-	.nested-folders { margin-left: 10px; padding-left: 7px; border-left: 1px solid var(--index-line); }
-	.category-link[aria-expanded] .folder-name::after {
-		content: '';
-		display: inline-block;
+	.folder-row { display: flex; align-items: stretch; }
+	.folder-row > .category-link:only-child { padding-right: calc(8px + var(--folder-toggle-width)); }
+	.nested-folders { margin-left: 9px; padding-left: 7px; border-left: 1px solid var(--index-line); }
+	.folder-toggle {
+		display: grid;
+		place-items: center;
+		flex: 0 0 var(--folder-toggle-width);
+		padding: 0;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--index-muted);
+		cursor: pointer;
+	}
+	.folder-toggle:hover { background: var(--index-tint); color: var(--index-blue); }
+	.folder-toggle span {
 		width: 5px;
 		height: 5px;
-		margin: 0 0 2px 8px;
-		border: solid var(--index-muted);
+		border: solid currentColor;
 		border-width: 0 1.5px 1.5px 0;
-		transform: rotate(-45deg);
+		transform: translateX(-1px) rotate(-45deg);
 	}
-	.category-link[aria-expanded="true"] .folder-name::after { transform: translateY(-1px) rotate(45deg); }
+	.folder-toggle[aria-expanded="true"] span { transform: translateY(-1px) rotate(45deg); }
 </style>

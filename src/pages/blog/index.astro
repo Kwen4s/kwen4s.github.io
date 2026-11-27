@@ -35,12 +35,11 @@ for (const { folders } of posts) {
 	}
 }
 
-function categoryOptions(nodes: Category[]): Category[] {
-	return nodes
-		.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-		.flatMap((node) => [node, ...categoryOptions(node.children)]);
+function sortCategories(nodes: Category[]) {
+	nodes.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+	for (const { children } of nodes) sortCategories(children);
 }
-const options = categoryOptions(categories);
+sortCategories(categories);
 const tags = [...new Set(posts.flatMap(({ data }) => data.tags ?? []))]
 	.sort((a, b) => a.localeCompare(b, 'zh-CN'));
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
@@ -54,38 +53,30 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 	<body>
 		<Header />
 		<main class="blog-page" id="blog-index">
-			<header class="index-header">
-				<h1>文章索引</h1>
-				<div class="search" id="search-controls" role="search" hidden>
-					<label class="sr-only" for="article-search">搜索文章标题、摘要或标签</label>
-					<span class="search-icon" aria-hidden="true"></span>
-					<input id="article-search" type="search" placeholder="搜索标题、摘要、标签…" autocomplete="off" />
-				</div>
-			</header>
-
 			<div class="index-layout">
 				<nav class="category-nav" aria-label="文章分类" hidden>
-					<h2>分类目录</h2>
-					<button class="category-link" type="button" data-category="" aria-pressed="true">
-						<span>全部文章</span><span class="category-count">{posts.length}</span>
+					<button class="directory-toggle" type="button" aria-expanded="false" aria-controls="category-list">
+						分类目录 <span class="disclosure-chevron" aria-hidden="true"></span>
 					</button>
-					<FolderTree nodes={categories} />
+					<div id="category-list">
+						<p class="directory-label" aria-hidden="true">分类目录</p>
+						<button class="category-link" type="button" data-category="" aria-pressed="true">
+							<span>全部文章</span><span class="category-count">{posts.length}</span>
+						</button>
+						<FolderTree nodes={categories} />
+					</div>
 				</nav>
 				<section class="results" aria-labelledby="results-title">
 					<div class="result-header">
 						<div class="result-heading">
-							<h2 id="results-title" tabindex="-1">全部文章</h2>
+							<h1 id="results-title" tabindex="-1">全部文章</h1>
 							<p id="result-count" role="status">{posts.length} 篇文章</p>
 						</div>
 						<div class="filters" id="article-filters" hidden>
-							<div class="mobile-category">
-								<label class="sr-only" for="category-select">分类</label>
-								<select id="category-select">
-									<option value="">全部分类</option>
-									{options.map(({ path, count }) => (
-										<option value={path}>{path.replaceAll('/', ' / ')}（{count}）</option>
-									))}
-								</select>
+							<div class="search" role="search">
+								<label class="sr-only" for="article-search">搜索文章标题、摘要或标签</label>
+								<span class="search-icon" aria-hidden="true"></span>
+								<input id="article-search" type="search" placeholder="搜索文章" autocomplete="off" />
 							</div>
 							<label class="sr-only" for="tag-select">标签</label>
 							<select id="tag-select">
@@ -103,18 +94,13 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 						{posts.map(({ id, category, folders, data }) => {
 							const date = dateFormat.format(data.pubDate);
 							return (
-								<article class="post" data-folder={category}>
-									<div class="post-meta">
+								<article class="post" data-folder={category} data-tags={JSON.stringify(data.tags ?? [])}>
+									<div class="post-content">
+										<h2><a href={`/blog/${id}/`}>{data.title}</a></h2>
+										<p>{data.description}</p>
 										<span class="post-category">{folders.join(' / ') || '未分类'}</span>
-										<time datetime={date}>{date}</time>
 									</div>
-									<h3><a href={`/blog/${id}/`}>{data.title}</a></h3>
-									<p>{data.description}</p>
-									{data.tags?.length ? (
-										<ul class="post-tags" aria-label="文章标签">
-											{data.tags.map((tag) => <li>{tag}</li>)}
-										</ul>
-									) : null}
+									<time datetime={date}>{date}</time>
 								</article>
 							);
 						})}
@@ -130,12 +116,12 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 </html>
 
 <script>
-	const searchControls = document.querySelector<HTMLElement>('#search-controls')!;
 	const search = document.querySelector<HTMLInputElement>('#article-search')!;
 	const nav = document.querySelector<HTMLElement>('.category-nav')!;
+	const directoryToggle = nav.querySelector<HTMLButtonElement>('.directory-toggle')!;
 	const categoryButtons = [...nav.querySelectorAll<HTMLButtonElement>('[data-category]')];
+	const folderToggles = [...nav.querySelectorAll<HTMLButtonElement>('.folder-toggle')];
 	const filters = document.querySelector<HTMLElement>('#article-filters')!;
-	const category = document.querySelector<HTMLSelectElement>('#category-select')!;
 	const tag = document.querySelector<HTMLSelectElement>('#tag-select')!;
 	const sort = document.querySelector<HTMLSelectElement>('#sort-select')!;
 	const list = document.querySelector<HTMLElement>('#post-list')!;
@@ -144,17 +130,15 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 	const empty = document.querySelector<HTMLElement>('#no-results')!;
 	const normalise = (value: string) => value.normalize('NFKC').toLowerCase();
 
-	const posts = [...list.querySelectorAll<HTMLElement>('.post')].map((element) => ({
-		element,
-		folder: element.dataset.folder!,
-		terms: normalise([...element.querySelectorAll('.post-category, h3, p, li')]
-			.map((field) => field.textContent).join(' ')),
-		tags: [...element.querySelectorAll('.post-tags li')].map((item) => item.textContent),
-	}));
+	const posts = [...list.querySelectorAll<HTMLElement>('.post')].map((element) => {
+		const tags: string[] = JSON.parse(element.dataset.tags!);
+		const fields = [...element.querySelectorAll('.post-category, h2, p')].map((field) => field.textContent);
+		return { element, folder: element.dataset.folder!, terms: normalise([...fields, ...tags].join(' ')), tags };
+	});
+	let folder = '';
 	let appliedSort = 'newest';
 
 	function updateResults() {
-		const folder = category.value;
 		const terms = normalise(search.value.trim()).split(/\s+/).filter(Boolean);
 		let matches = 0;
 
@@ -173,15 +157,7 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 		}
 
 		for (const button of categoryButtons) {
-			const path = button.dataset.category!;
-			const selected = path === folder;
-			button.setAttribute('aria-pressed', String(selected));
-			const childGroup = button.nextElementSibling;
-			if (childGroup instanceof HTMLElement && childGroup.classList.contains('nested-folders')) {
-				const expanded = selected || folder.startsWith(`${path}/`);
-				childGroup.hidden = !expanded;
-				button.setAttribute('aria-expanded', String(expanded));
-			}
+			button.setAttribute('aria-pressed', String(button.dataset.category === folder));
 		}
 		title.textContent = folder ? folder.replaceAll('/', ' / ') : '全部文章';
 		const message = `${matches} 篇文章`;
@@ -193,7 +169,11 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 	function restoreFilters() {
 		const params = new URLSearchParams(location.search);
 		search.value = params.get('q') ?? '';
-		category.value = params.get('category') ?? '';
+		const target = categoryButtons.find((button) => button.dataset.category === params.get('category'));
+		folder = target?.dataset.category ?? '';
+		for (const toggle of folderToggles) {
+			if (folder.startsWith(`${toggle.dataset.toggle}/`)) setExpanded(toggle, true);
+		}
 		tag.value = params.get('tag') ?? '';
 		sort.value = params.get('sort') === 'oldest' ? 'oldest' : 'newest';
 		updateResults();
@@ -203,7 +183,7 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 		updateResults();
 		const url = new URL(location.href);
 		for (const [key, value] of Object.entries({
-			q: search.value.trim(), category: category.value, tag: tag.value,
+			q: search.value.trim(), category: folder, tag: tag.value,
 			sort: sort.value === 'oldest' ? 'oldest' : '',
 		})) {
 			if (value) url.searchParams.set(key, value);
@@ -216,204 +196,218 @@ const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai',
 		if (!(event as InputEvent).isComposing) applyFilters();
 	});
 	search.addEventListener('compositionend', applyFilters);
-	for (const select of [category, tag, sort]) select.addEventListener('change', applyFilters);
+	for (const select of [tag, sort]) select.addEventListener('change', applyFilters);
+
+	function setExpanded(toggle: HTMLButtonElement, expanded: boolean) {
+		toggle.setAttribute('aria-expanded', String(expanded));
+		const group = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+		group.hidden = !expanded;
+	}
+
+	for (const toggle of folderToggles) {
+		toggle.addEventListener('click', () => setExpanded(toggle, toggle.getAttribute('aria-expanded') === 'false'));
+	}
+	directoryToggle.addEventListener('click', () => {
+		directoryToggle.setAttribute('aria-expanded', String(directoryToggle.getAttribute('aria-expanded') === 'false'));
+	});
 	nav.addEventListener('click', (event) => {
 		const button = (event.target as Element).closest<HTMLButtonElement>('button[data-category]');
 		if (!button) return;
-		category.value = button.dataset.category!;
+		folder = button.dataset.category!;
 		applyFilters();
+		if (directoryToggle.getClientRects().length) {
+			directoryToggle.setAttribute('aria-expanded', 'false');
+			title.focus({ preventScroll: true });
+		}
 		if (title.getBoundingClientRect().top < 80) title.scrollIntoView();
 	});
 	document.querySelector('#reset-filters')!.addEventListener('click', () => {
-		search.value = category.value = tag.value = '';
+		search.value = folder = tag.value = '';
 		sort.value = 'newest';
 		applyFilters();
 		search.focus();
 	});
-	window.addEventListener('pageshow', restoreFilters);
 	window.addEventListener('popstate', restoreFilters);
 	restoreFilters();
-	searchControls.hidden = filters.hidden = nav.hidden = false;
+	filters.hidden = nav.hidden = false;
 </script>
 
 <style>
-	:global(body) { background: #eef7ff; }
+	:global(body) { background: #fff; }
 
 	.blog-page {
-		--index-ink: #142337;
-		--index-muted: #52647b;
-		--index-blue: #0759b7;
-		--index-line: #d8e4f1;
-		--index-paper: #fff;
-		--index-tint: #e7f1fd;
+		--index-ink: #17212e;
+		--index-muted: #566475;
+		--index-blue: #0961b8;
+		--index-line: #e1e7ee;
+		--index-tint: #eef5fc;
+		--folder-toggle-width: 44px;
 		box-sizing: border-box;
-		width: min(1120px, 100% - 32px);
+		width: min(1040px, 100% - 36px);
 		max-width: none;
 		margin: 0 auto;
-		padding: 34px 0 80px;
+		padding: 22px 0 72px;
 		color: var(--index-ink);
 	}
 
-	.blog-page :is(a, button, input, select):focus-visible {
+	.blog-page :is(a, button, input, select):focus-visible,
+	.category-nav :global(button:focus-visible) {
 		outline: 2px solid var(--index-blue);
-		outline-offset: 3px;
+		outline-offset: 2px;
 	}
 
-	.index-header { display: grid; gap: 16px; margin-bottom: 24px; }
-	.index-header h1 { margin: 0; color: var(--index-ink); font-size: clamp(30px, 4vw, 42px); }
+	.results { min-width: 0; }
+	.category-nav { margin-bottom: 22px; }
+	.directory-label { display: none; }
+	.directory-toggle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+		min-height: 44px;
+		padding: 0 10px;
+		border: 1px solid var(--index-line);
+		border-radius: 6px;
+		background: #fff;
+		color: var(--index-ink);
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+	.directory-toggle[aria-expanded="false"] + #category-list { display: none; }
+	#category-list { margin-top: 6px; }
+	.disclosure-chevron {
+		width: 6px;
+		height: 6px;
+		border: solid currentColor;
+		border-width: 0 1.5px 1.5px 0;
+		transform: translateY(-2px) rotate(45deg);
+	}
+	.directory-toggle[aria-expanded="true"] .disclosure-chevron { transform: translateY(2px) rotate(225deg); }
 
-	.search { position: relative; }
+	.category-nav :global(.category-link) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex: 1;
+		gap: 8px;
+		width: 100%;
+		min-width: 0;
+		min-height: 44px;
+		padding: 5px 8px;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--index-ink);
+		font: inherit;
+		font-size: 14px;
+		line-height: 1.35;
+		text-align: left;
+		cursor: pointer;
+	}
+	.category-nav :global(.category-link:hover),
+	.category-nav :global(.category-link[aria-pressed="true"]) { background: var(--index-tint); color: var(--index-blue); }
+	.category-nav :global(.category-link[aria-pressed="true"]) { font-weight: 700; }
+	.category-nav :global(.category-count) { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--index-muted); }
+	#category-list > .category-link { padding-right: calc(8px + var(--folder-toggle-width)); }
+
+	.result-header { padding-bottom: 14px; border-bottom: 1px solid var(--index-line); }
+	.result-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+	.result-heading h1 { margin: 0; color: var(--index-ink); font-size: 23px; scroll-margin-top: 80px; }
+	.result-heading p { margin: 0; color: var(--index-muted); font-size: 13px; white-space: nowrap; }
+
+	.filters:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+	.search { position: relative; flex: 1 0 100%; }
 	.search input,
 	.filters select {
 		box-sizing: border-box;
-		width: 100%;
 		min-height: 44px;
-		border: 1px solid #afc2d9;
-		border-radius: 8px;
-		background: var(--index-paper);
+		border: 1px solid var(--index-line);
+		border-radius: 6px;
+		background: #fff;
 		color: var(--index-ink);
 		font: inherit;
 		font-size: 16px;
 	}
-	.search input { min-height: 52px; padding: 8px 14px 8px 44px; }
+	.search input { width: 100%; padding: 5px 12px 5px 33px; }
 	.search input::placeholder { color: var(--index-muted); }
 	.search-icon {
 		position: absolute;
-		top: 17px;
-		left: 17px;
-		width: 12px;
-		height: 12px;
-		border: 2px solid var(--index-blue);
+		top: 15px;
+		left: 12px;
+		width: 9px;
+		height: 9px;
+		border: 1.5px solid var(--index-muted);
 		border-radius: 50%;
 		pointer-events: none;
 	}
 	.search-icon::after {
 		content: '';
 		position: absolute;
-		width: 7px;
-		height: 2px;
-		top: 12px;
-		left: 10px;
-		background: var(--index-blue);
+		width: 5px;
+		height: 1.5px;
+		top: 9px;
+		left: 7px;
+		background: var(--index-muted);
 		transform: rotate(45deg);
 	}
+	.filters select { max-width: min(48%, 165px); padding: 4px 8px; cursor: pointer; }
 
-	.index-layout, .results { min-width: 0; }
-	.category-nav { display: none; }
-	.result-header { display: grid; gap: 12px; margin-bottom: 12px; }
-	.result-heading { min-width: 0; }
-	.result-heading h2 { margin: 0; font-size: 20px; scroll-margin-top: 80px; }
-	.result-heading p { margin: 3px 0 0; color: var(--index-muted); font-size: 14px; }
-	.filters:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-	.filters select { padding: 6px 10px; cursor: pointer; }
-	.mobile-category { grid-column: 1 / -1; min-width: 0; }
-
-	.post-list {
-		border: 1px solid var(--index-line);
-		border-radius: 12px;
-		background: var(--index-paper);
-		overflow: clip;
-	}
 	.post {
-		position: relative;
-		padding: 16px;
-		transition: background-color 150ms ease;
+		padding: 13px 0 14px;
+		border-bottom: 1px solid var(--index-line);
 	}
-	.post:not([hidden]) ~ .post:not([hidden]) { border-top: 1px solid var(--index-line); }
-	.post-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; justify-content: space-between; font-size: 13px; }
-	.post-category { color: var(--index-blue); font-weight: 700; }
-	time { font-variant-numeric: tabular-nums; color: var(--index-muted); }
-	.post h3 { margin: 5px 0; font-size: 18px; line-height: 1.4; }
-	.post h3 a { color: var(--index-ink); text-decoration: none; }
-	.post h3 a::after { content: ''; position: absolute; inset: 0; border-radius: 8px; }
-	.post:focus-within { outline: 2px solid var(--index-blue); outline-offset: -2px; }
-	.post:focus-within h3 a { color: var(--index-blue); }
-	.post p { margin: 0; color: var(--index-muted); font-size: 15px; line-height: 1.55; }
-	.post-tags {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 12px;
-		padding: 0;
-		margin: 7px 0 0;
-		list-style: none;
-		color: var(--index-muted);
-		font-size: 13px;
-	}
-	.post-tags li::before { content: '#'; margin-right: 2px; color: var(--index-blue); }
+	.post h2 { margin: 0; font-size: 19px; line-height: 1.4; }
+	.post h2 a { color: var(--index-ink); text-decoration: none; text-underline-offset: 4px; }
+	.post h2 a:is(:hover, :focus-visible) { color: var(--index-blue); text-decoration: underline; }
+	.post p { margin: 2px 0 3px; color: var(--index-muted); font-size: 15px; line-height: 1.5; }
+	.post-category { margin-right: 10px; color: var(--index-muted); font-size: 13px; }
+	time { color: var(--index-muted); font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: nowrap; }
+	.post-content { display: contents; }
 
-	.empty-state {
-		padding: 32px 16px;
-		border: 1px solid var(--index-line);
-		border-radius: 12px;
-		background: var(--index-paper);
-		text-align: center;
-	}
-	.empty-state p { margin: 0 0 8px; }
+	.empty-state { padding: 26px 0; color: var(--index-muted); }
+	.empty-state p { margin: 0 0 6px; }
 	.empty-state button {
 		min-height: 44px;
-		padding: 4px 14px;
-		border: 1px solid var(--index-blue);
-		border-radius: 8px;
-		background: var(--index-tint);
+		padding: 4px 12px;
+		border: 1px solid var(--index-line);
+		border-radius: 6px;
+		background: #fff;
 		color: var(--index-blue);
 		font: inherit;
 		cursor: pointer;
 	}
 
-	@media (hover: hover) {
-		.post:hover { background: #f5f9ff; }
-		.post:hover h3 a { color: var(--index-blue); }
-	}
-
-	@media (min-width: 800px) {
-		.blog-page { width: min(1120px, 100% - 64px); padding-top: 48px; }
-		.index-header { grid-template-columns: 230px minmax(0, 1fr); gap: 24px; align-items: center; }
-		.index-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; align-items: start; }
-		.category-nav:not([hidden]) { display: block; }
+	@media (min-width: 780px) {
+		.blog-page {
+			--folder-toggle-width: 28px;
+			width: min(1040px, 100% - 64px);
+			padding-top: 40px;
+		}
+		.index-layout { display: grid; grid-template-columns: 206px minmax(0, 1fr); gap: 36px; align-items: start; }
+		.index-layout:has(.category-nav[hidden]) { grid-template-columns: minmax(0, 1fr); }
 		.category-nav {
 			position: sticky;
-			top: 80px;
+			top: 84px;
 			max-height: calc(100dvh - 96px);
 			overflow: auto;
-			box-sizing: border-box;
-			padding: 12px;
-			border: 1px solid var(--index-line);
-			border-radius: 12px;
-			background: var(--index-paper);
+			padding: 0 14px 4px 2px;
+			border-right: 1px solid var(--index-line);
 		}
-		.category-nav h2 { margin: 5px 9px 10px; color: var(--index-muted); font-size: 14px; }
-		.category-nav :global(.category-link) {
-			display: flex;
-			justify-content: space-between;
-			align-items: center;
-			gap: 8px;
-			box-sizing: border-box;
-			width: 100%;
-			min-height: 40px;
-			padding: 5px 9px;
-			border: 0;
-			border-radius: 6px;
-			background: transparent;
-			color: var(--index-ink);
-			font: inherit;
-			font-size: 14px;
-			line-height: 1.35;
-			text-align: left;
-			cursor: pointer;
-		}
-		.category-nav :global(.category-link:hover),
-		.category-nav :global(.category-link[aria-pressed="true"]) { background: var(--index-tint); color: var(--index-blue); }
-		.category-nav :global(.category-link[aria-pressed="true"]) { font-weight: 700; }
-		.category-nav :global(.category-link:focus-visible) { outline: 2px solid var(--index-blue); outline-offset: -2px; }
-		.category-nav :global(.category-count) { font-variant-numeric: tabular-nums; color: var(--index-muted); font-size: 12px; }
-		.mobile-category { display: none; }
-		.result-header { display: flex; justify-content: space-between; align-items: center; }
-		.filters:not([hidden]) { grid-template-columns: minmax(0, 148px) 112px; flex: 0 1 268px; }
-		.post { padding: 16px 22px; }
-		.post h3 { font-size: 20px; }
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.post { transition: none; }
+		.directory-toggle { display: none; }
+		.directory-toggle[aria-expanded="false"] + #category-list { display: block; }
+		.directory-label { display: block; margin: 0 0 8px 8px; font-size: 13px; font-weight: 700; color: var(--index-muted); }
+		.category-nav :global(.category-link) { min-height: 34px; }
+		#category-list { margin-top: 0; }
+		.search { flex: 1 1 180px; max-width: 280px; }
+		.search input, .filters select { min-height: 36px; font-size: 14px; }
+		.search-icon { top: 11px; }
+		.filters select { max-width: 160px; }
+		.post { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; }
+		.post[hidden] { display: none; }
+		.post-content { display: block; }
+		.post h2 { font-size: 20px; }
+		time { padding-top: 5px; }
 	}
 </style>
