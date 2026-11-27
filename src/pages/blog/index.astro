@@ -5,338 +5,415 @@ import FolderTree from '../../components/FolderTree.astro';
 import Header from '../../components/Header.astro';
 import { SITE_DESCRIPTION, SITE_TITLE } from '../../consts';
 
-const posts = (await getCollection('blog')).sort(
-	(a, b) => a.data.pubDate.valueOf() - b.data.pubDate.valueOf(),
-).map((post) => ({
-	...post,
-	folderPath: post.id.split('/').slice(0, -1).join('/'),
-}));
+const posts = (await getCollection('blog'))
+	.sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf() || a.id.localeCompare(b.id))
+	.map((post) => {
+		const path = post.filePath?.replace(/^src\/content\/blog\//, '') ?? post.id;
+		const folders = path.split('/').slice(0, -1);
+		return { ...post, folders, category: folders.join('/') };
+	});
 
-type FolderNode = {
-	name: string;
+type Category = {
 	path: string;
-	children: FolderNode[];
-	posts: (typeof posts)[number][];
+	name: string;
+	count: number;
+	children: Category[];
 };
 
-const folderTree: FolderNode[] = [];
-for (const post of posts) {
-	let currentLevel = folderTree;
-	let currentNode: FolderNode | undefined;
-
-	for (const name of post.folderPath.split('/')) {
-		const path = currentNode ? `${currentNode.path}/${name}` : name;
-		currentNode = currentLevel.find((node) => node.path === path);
-
-		if (!currentNode) {
-			currentNode = { name, path, children: [], posts: [] };
-			currentLevel.push(currentNode);
+const categories: Category[] = [];
+for (const { folders } of posts) {
+	let siblings = categories;
+	for (const [index, name] of folders.entries()) {
+		const path = folders.slice(0, index + 1).join('/');
+		let category = siblings.find((entry) => entry.path === path);
+		if (!category) {
+			category = { path, name, count: 0, children: [] };
+			siblings.push(category);
 		}
-
-		currentLevel = currentNode.children;
+		category.count++;
+		siblings = category.children;
 	}
-
-	currentNode?.posts.push(post);
 }
 
-const sortFolderTree = (nodes: FolderNode[]) => {
-	nodes.sort((a, b) => a.name.localeCompare(b.name));
-	nodes.forEach((node) => sortFolderTree(node.children));
-};
-sortFolderTree(folderTree);
-
-const formatDate = (date: Date) =>
-	new Intl.DateTimeFormat('zh-CN', {
-		year: 'numeric',
-		month: '2-digit',
-		day: '2-digit',
-	}).format(date);
-
-// Deterministic color picker for tags
-const tagColors = [
-	{ bg: '#dbeafe', text: '#1d4ed8' },
-	{ bg: '#dcfce7', text: '#15803d' },
-	{ bg: '#fef3c7', text: '#b45309' },
-	{ bg: '#f3e8ff', text: '#7e22ce' },
-	{ bg: '#ffe4e6', text: '#be123c' },
-	{ bg: '#ccfbf1', text: '#0f766e' },
-	{ bg: '#fef9c3', text: '#a16207' },
-	{ bg: '#e0e7ff', text: '#3730a3' },
-];
-
-function getTagColor(name: string): { bg: string; text: string } {
-	let hash = 0;
-	for (let i = 0; i < name.length; i++) {
-		hash = name.charCodeAt(i) + ((hash << 5) - hash);
-	}
-	return tagColors[Math.abs(hash) % tagColors.length];
+function categoryOptions(nodes: Category[]): Category[] {
+	return nodes
+		.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+		.flatMap((node) => [node, ...categoryOptions(node.children)]);
 }
+const options = categoryOptions(categories);
+const tags = [...new Set(posts.flatMap(({ data }) => data.tags ?? []))]
+	.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 ---
 
 <!doctype html>
 <html lang="zh-CN">
 	<head>
 		<BaseHead title={`博客 - ${SITE_TITLE}`} description={SITE_DESCRIPTION} />
-		<style>
-			:global(body) {
-				margin: 0;
-				background: #eef7ff;
-			}
-
-			.blog-page {
-				width: min(1100px, calc(100% - 48px));
-				margin: 0 auto 88px;
-			}
-
-			.blog-layout {
-				display: grid;
-				grid-template-columns: 230px minmax(0, 1fr);
-				gap: 20px;
-				align-items: start;
-			}
-
-			.directory-nav {
-				position: sticky;
-				top: 84px;
-				padding: 16px 12px;
-				border: 1px solid #dbe3ec;
-				border-radius: 8px;
-				background: rgba(255, 255, 255, 0.78);
-				box-shadow: 0 8px 24px rgba(31, 41, 55, 0.08);
-				backdrop-filter: blur(12px);
-			}
-
-			.directory-title {
-				margin: 0 8px 10px;
-				color: #6b7280;
-				font-size: 11px;
-				font-weight: 900;
-				letter-spacing: 0.14em;
-				text-transform: uppercase;
-			}
-
-			.all-filter {
-				margin-bottom: 6px;
-				font-weight: 900;
-			}
-
-			/* ── Post grid ────────────────────────────── */
-
-			.post-grid {
-				display: grid;
-				grid-template-columns: 1fr 1fr;
-				gap: 10px;
-			}
-
-			.post-card {
-				border-radius: 12px;
-				background: rgba(255, 255, 255, 0.88);
-				backdrop-filter: blur(16px);
-				box-shadow: 0 18px 42px rgba(31, 41, 55, 0.12);
-				transition: box-shadow 0.2s ease, transform 0.2s ease;
-				overflow: hidden;
-			}
-
-			.post-card:hover {
-				box-shadow: 0 4px 20px rgba(31, 41, 55, 0.15);
-				transform: translateY(-2px);
-			}
-
-			.post-card-link {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				text-decoration: none;
-				padding: 12px 16px;
-				color: inherit;
-			}
-
-			.card-body {
-				flex: 1;
-				min-width: 0;
-			}
-
-			.card-top {
-				display: flex;
-				align-items: center;
-				gap: 8px;
-				margin-bottom: 6px;
-			}
-
-			.card-category {
-				display: inline-block;
-				padding: 2px 10px;
-				border-radius: 999px;
-				background: #dbeafe;
-				color: #1d4ed8;
-				font-size: 11px;
-				font-weight: 700;
-			}
-
-			.card-title {
-				margin: 0 0 4px;
-				font-size: 15px;
-				font-weight: 800;
-				color: #111827;
-				line-height: 1.4;
-				white-space: nowrap;
-				overflow: hidden;
-				text-overflow: ellipsis;
-			}
-
-			.post-card:hover .card-title {
-				color: #0969da;
-			}
-
-			.card-desc {
-				margin: 0;
-				color: #6b7280;
-				font-size: 13px;
-				line-height: 1.5;
-				display: -webkit-box;
-				-webkit-line-clamp: 1;
-				-webkit-box-orient: vertical;
-				overflow: hidden;
-			}
-
-			.card-meta {
-				flex-shrink: 0;
-				display: flex;
-				flex-direction: column;
-				align-items: flex-end;
-				gap: 6px;
-			}
-
-			.card-date {
-				color: #9ca3af;
-				font-size: 12px;
-				font-weight: 600;
-				white-space: nowrap;
-			}
-
-			.card-tags {
-				display: flex;
-				flex-wrap: wrap;
-				gap: 4px;
-				justify-content: flex-end;
-			}
-
-			.tag {
-				padding: 2px 8px;
-				border-radius: 999px;
-				font-size: 11px;
-				font-weight: 700;
-				line-height: 1.5;
-			}
-
-			.empty-state {
-				grid-column: 1 / -1;
-				text-align: center;
-				padding: 60px 20px;
-				color: #9ca3af;
-				font-size: 15px;
-			}
-
-			/* ── Mobile ────────────────────────────── */
-
-			@media (max-width: 760px) {
-				.blog-page {
-					width: min(100% - 28px, 1100px);
-				}
-
-				.post-grid {
-					grid-template-columns: 1fr;
-				}
-
-				.blog-layout {
-					grid-template-columns: 1fr;
-				}
-
-				.directory-nav {
-					position: static;
-				}
-
-				.card-title {
-					font-size: 15px;
-				}
-			}
-		</style>
 	</head>
 	<body>
 		<Header />
-		<main class="blog-page">
-			<div class="blog-layout">
-				<nav class="directory-nav" aria-label="文章目录">
-					<p class="directory-title">Directory</p>
-					<button class="tree-filter all-filter active" type="button" data-folder="all">
-						<span class="tree-chevron" aria-hidden="true">›</span>
-						<span>全部文章</span>
-					</button>
-					<FolderTree nodes={folderTree} />
-				</nav>
-
-				<div class="post-grid">
-				{posts.map((post) => (
-					<article class="post-card" data-folder={post.folderPath}>
-						<a class="post-card-link" href={`/blog/${post.id}/`}>
-							<div class="card-body">
-								<div class="card-top">
-									<span class="card-category">{post.folderPath.replaceAll('/', ' / ')}</span>
-								</div>
-								<h3 class="card-title">{post.data.title}</h3>
-								<p class="card-desc">{post.data.description}</p>
-							</div>
-							<div class="card-meta">
-								<span class="card-date">{formatDate(post.data.pubDate)}</span>
-								{post.data.tags && post.data.tags.length > 0 && (
-									<div class="card-tags">
-										{post.data.tags.map((tag) => {
-											const color = getTagColor(tag);
-											return (
-												<span class="tag" style={{ background: color.bg, color: color.text }}>
-													{tag}
-												</span>
-											);
-										})}
-									</div>
-								)}
-							</div>
-						</a>
-					</article>
-				))}
+		<main class="blog-page" id="blog-index">
+			<header class="index-header">
+				<h1>文章索引</h1>
+				<div class="search" id="search-controls" role="search" hidden>
+					<label class="sr-only" for="article-search">搜索文章标题、摘要或标签</label>
+					<span class="search-icon" aria-hidden="true"></span>
+					<input id="article-search" type="search" placeholder="搜索标题、摘要、标签…" autocomplete="off" />
 				</div>
+			</header>
+
+			<div class="index-layout">
+				<nav class="category-nav" aria-label="文章分类" hidden>
+					<h2>分类目录</h2>
+					<button class="category-link" type="button" data-category="" aria-pressed="true">
+						<span>全部文章</span><span class="category-count">{posts.length}</span>
+					</button>
+					<FolderTree nodes={categories} />
+				</nav>
+				<section class="results" aria-labelledby="results-title">
+					<div class="result-header">
+						<div class="result-heading">
+							<h2 id="results-title" tabindex="-1">全部文章</h2>
+							<p id="result-count" role="status">{posts.length} 篇文章</p>
+						</div>
+						<div class="filters" id="article-filters" hidden>
+							<div class="mobile-category">
+								<label class="sr-only" for="category-select">分类</label>
+								<select id="category-select">
+									<option value="">全部分类</option>
+									{options.map(({ path, count }) => (
+										<option value={path}>{path.replaceAll('/', ' / ')}（{count}）</option>
+									))}
+								</select>
+							</div>
+							<label class="sr-only" for="tag-select">标签</label>
+							<select id="tag-select">
+								<option value="">全部标签</option>
+								{tags.map((tag) => <option value={tag}>{tag}</option>)}
+							</select>
+							<label class="sr-only" for="sort-select">排序</label>
+							<select id="sort-select">
+								<option value="newest">最新发布</option>
+								<option value="oldest">最早发布</option>
+							</select>
+						</div>
+					</div>
+					<div class="post-list" id="post-list">
+						{posts.map(({ id, category, folders, data }) => {
+							const date = dateFormat.format(data.pubDate);
+							return (
+								<article class="post" data-folder={category}>
+									<div class="post-meta">
+										<span class="post-category">{folders.join(' / ') || '未分类'}</span>
+										<time datetime={date}>{date}</time>
+									</div>
+									<h3><a href={`/blog/${id}/`}>{data.title}</a></h3>
+									<p>{data.description}</p>
+									{data.tags?.length ? (
+										<ul class="post-tags" aria-label="文章标签">
+											{data.tags.map((tag) => <li>{tag}</li>)}
+										</ul>
+									) : null}
+								</article>
+							);
+						})}
+					</div>
+					<div class="empty-state" id="no-results" hidden>
+						<p>没有符合条件的文章</p>
+						<button type="button" id="reset-filters">清除筛选</button>
+					</div>
+				</section>
 			</div>
 		</main>
-
-		<script>
-			document.addEventListener('DOMContentLoaded', () => {
-				const filters = document.querySelectorAll<HTMLButtonElement>('.tree-filter');
-				const cards = document.querySelectorAll<HTMLElement>('.post-card');
-
-				filters.forEach((filter) => {
-					filter.addEventListener('click', () => {
-						// Update active tab
-						filters.forEach((item) => item.classList.remove('active'));
-						filter.classList.add('active');
-
-						const folder = filter.dataset.folder;
-
-						// Filter cards
-						cards.forEach((card) => {
-							const cardFolder = card.dataset.folder ?? '';
-							if (
-								folder === 'all' ||
-								cardFolder === folder ||
-								cardFolder.startsWith(`${folder}/`)
-							) {
-								card.style.display = '';
-							} else {
-								card.style.display = 'none';
-							}
-						});
-					});
-				});
-			});
-		</script>
 	</body>
 </html>
+
+<script>
+	const searchControls = document.querySelector<HTMLElement>('#search-controls')!;
+	const search = document.querySelector<HTMLInputElement>('#article-search')!;
+	const nav = document.querySelector<HTMLElement>('.category-nav')!;
+	const categoryButtons = [...nav.querySelectorAll<HTMLButtonElement>('[data-category]')];
+	const filters = document.querySelector<HTMLElement>('#article-filters')!;
+	const category = document.querySelector<HTMLSelectElement>('#category-select')!;
+	const tag = document.querySelector<HTMLSelectElement>('#tag-select')!;
+	const sort = document.querySelector<HTMLSelectElement>('#sort-select')!;
+	const list = document.querySelector<HTMLElement>('#post-list')!;
+	const title = document.querySelector<HTMLElement>('#results-title')!;
+	const count = document.querySelector<HTMLElement>('#result-count')!;
+	const empty = document.querySelector<HTMLElement>('#no-results')!;
+	const normalise = (value: string) => value.normalize('NFKC').toLowerCase();
+
+	const posts = [...list.querySelectorAll<HTMLElement>('.post')].map((element) => ({
+		element,
+		folder: element.dataset.folder!,
+		terms: normalise([...element.querySelectorAll('.post-category, h3, p, li')]
+			.map((field) => field.textContent).join(' ')),
+		tags: [...element.querySelectorAll('.post-tags li')].map((item) => item.textContent),
+	}));
+	let appliedSort = 'newest';
+
+	function updateResults() {
+		const folder = category.value;
+		const terms = normalise(search.value.trim()).split(/\s+/).filter(Boolean);
+		let matches = 0;
+
+		for (const post of posts) {
+			const visible = (!folder || post.folder === folder || post.folder.startsWith(`${folder}/`))
+				&& (!tag.value || post.tags.includes(tag.value))
+				&& terms.every((term) => post.terms.includes(term));
+			post.element.hidden = !visible;
+			if (visible) matches++;
+		}
+
+		if (appliedSort !== sort.value) {
+			const ordered = sort.value === 'oldest' ? [...posts].reverse() : posts;
+			list.append(...ordered.map(({ element }) => element));
+			appliedSort = sort.value;
+		}
+
+		for (const button of categoryButtons) {
+			const path = button.dataset.category!;
+			const selected = path === folder;
+			button.setAttribute('aria-pressed', String(selected));
+			const childGroup = button.nextElementSibling;
+			if (childGroup instanceof HTMLElement && childGroup.classList.contains('nested-folders')) {
+				const expanded = selected || folder.startsWith(`${path}/`);
+				childGroup.hidden = !expanded;
+				button.setAttribute('aria-expanded', String(expanded));
+			}
+		}
+		title.textContent = folder ? folder.replaceAll('/', ' / ') : '全部文章';
+		const message = `${matches} 篇文章`;
+		if (count.textContent !== message) count.textContent = message;
+		list.hidden = matches === 0;
+		empty.hidden = matches > 0;
+	}
+
+	function restoreFilters() {
+		const params = new URLSearchParams(location.search);
+		search.value = params.get('q') ?? '';
+		category.value = params.get('category') ?? '';
+		tag.value = params.get('tag') ?? '';
+		sort.value = params.get('sort') === 'oldest' ? 'oldest' : 'newest';
+		updateResults();
+	}
+
+	function applyFilters() {
+		updateResults();
+		const url = new URL(location.href);
+		for (const [key, value] of Object.entries({
+			q: search.value.trim(), category: category.value, tag: tag.value,
+			sort: sort.value === 'oldest' ? 'oldest' : '',
+		})) {
+			if (value) url.searchParams.set(key, value);
+			else url.searchParams.delete(key);
+		}
+		history.replaceState(history.state, '', url);
+	}
+
+	search.addEventListener('input', (event) => {
+		if (!(event as InputEvent).isComposing) applyFilters();
+	});
+	search.addEventListener('compositionend', applyFilters);
+	for (const select of [category, tag, sort]) select.addEventListener('change', applyFilters);
+	nav.addEventListener('click', (event) => {
+		const button = (event.target as Element).closest<HTMLButtonElement>('button[data-category]');
+		if (!button) return;
+		category.value = button.dataset.category!;
+		applyFilters();
+		if (title.getBoundingClientRect().top < 80) title.scrollIntoView();
+	});
+	document.querySelector('#reset-filters')!.addEventListener('click', () => {
+		search.value = category.value = tag.value = '';
+		sort.value = 'newest';
+		applyFilters();
+		search.focus();
+	});
+	window.addEventListener('pageshow', restoreFilters);
+	window.addEventListener('popstate', restoreFilters);
+	restoreFilters();
+	searchControls.hidden = filters.hidden = nav.hidden = false;
+</script>
+
+<style>
+	:global(body) { background: #eef7ff; }
+
+	.blog-page {
+		--index-ink: #142337;
+		--index-muted: #52647b;
+		--index-blue: #0759b7;
+		--index-line: #d8e4f1;
+		--index-paper: #fff;
+		--index-tint: #e7f1fd;
+		box-sizing: border-box;
+		width: min(1120px, 100% - 32px);
+		max-width: none;
+		margin: 0 auto;
+		padding: 34px 0 80px;
+		color: var(--index-ink);
+	}
+
+	.blog-page :is(a, button, input, select):focus-visible {
+		outline: 2px solid var(--index-blue);
+		outline-offset: 3px;
+	}
+
+	.index-header { display: grid; gap: 16px; margin-bottom: 24px; }
+	.index-header h1 { margin: 0; color: var(--index-ink); font-size: clamp(30px, 4vw, 42px); }
+
+	.search { position: relative; }
+	.search input,
+	.filters select {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 44px;
+		border: 1px solid #afc2d9;
+		border-radius: 8px;
+		background: var(--index-paper);
+		color: var(--index-ink);
+		font: inherit;
+		font-size: 16px;
+	}
+	.search input { min-height: 52px; padding: 8px 14px 8px 44px; }
+	.search input::placeholder { color: var(--index-muted); }
+	.search-icon {
+		position: absolute;
+		top: 17px;
+		left: 17px;
+		width: 12px;
+		height: 12px;
+		border: 2px solid var(--index-blue);
+		border-radius: 50%;
+		pointer-events: none;
+	}
+	.search-icon::after {
+		content: '';
+		position: absolute;
+		width: 7px;
+		height: 2px;
+		top: 12px;
+		left: 10px;
+		background: var(--index-blue);
+		transform: rotate(45deg);
+	}
+
+	.index-layout, .results { min-width: 0; }
+	.category-nav { display: none; }
+	.result-header { display: grid; gap: 12px; margin-bottom: 12px; }
+	.result-heading { min-width: 0; }
+	.result-heading h2 { margin: 0; font-size: 20px; scroll-margin-top: 80px; }
+	.result-heading p { margin: 3px 0 0; color: var(--index-muted); font-size: 14px; }
+	.filters:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+	.filters select { padding: 6px 10px; cursor: pointer; }
+	.mobile-category { grid-column: 1 / -1; min-width: 0; }
+
+	.post-list {
+		border: 1px solid var(--index-line);
+		border-radius: 12px;
+		background: var(--index-paper);
+		overflow: clip;
+	}
+	.post {
+		position: relative;
+		padding: 16px;
+		transition: background-color 150ms ease;
+	}
+	.post:not([hidden]) ~ .post:not([hidden]) { border-top: 1px solid var(--index-line); }
+	.post-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; justify-content: space-between; font-size: 13px; }
+	.post-category { color: var(--index-blue); font-weight: 700; }
+	time { font-variant-numeric: tabular-nums; color: var(--index-muted); }
+	.post h3 { margin: 5px 0; font-size: 18px; line-height: 1.4; }
+	.post h3 a { color: var(--index-ink); text-decoration: none; }
+	.post h3 a::after { content: ''; position: absolute; inset: 0; border-radius: 8px; }
+	.post:focus-within { outline: 2px solid var(--index-blue); outline-offset: -2px; }
+	.post:focus-within h3 a { color: var(--index-blue); }
+	.post p { margin: 0; color: var(--index-muted); font-size: 15px; line-height: 1.55; }
+	.post-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+		padding: 0;
+		margin: 7px 0 0;
+		list-style: none;
+		color: var(--index-muted);
+		font-size: 13px;
+	}
+	.post-tags li::before { content: '#'; margin-right: 2px; color: var(--index-blue); }
+
+	.empty-state {
+		padding: 32px 16px;
+		border: 1px solid var(--index-line);
+		border-radius: 12px;
+		background: var(--index-paper);
+		text-align: center;
+	}
+	.empty-state p { margin: 0 0 8px; }
+	.empty-state button {
+		min-height: 44px;
+		padding: 4px 14px;
+		border: 1px solid var(--index-blue);
+		border-radius: 8px;
+		background: var(--index-tint);
+		color: var(--index-blue);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	@media (hover: hover) {
+		.post:hover { background: #f5f9ff; }
+		.post:hover h3 a { color: var(--index-blue); }
+	}
+
+	@media (min-width: 800px) {
+		.blog-page { width: min(1120px, 100% - 64px); padding-top: 48px; }
+		.index-header { grid-template-columns: 230px minmax(0, 1fr); gap: 24px; align-items: center; }
+		.index-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; align-items: start; }
+		.category-nav:not([hidden]) { display: block; }
+		.category-nav {
+			position: sticky;
+			top: 80px;
+			max-height: calc(100dvh - 96px);
+			overflow: auto;
+			box-sizing: border-box;
+			padding: 12px;
+			border: 1px solid var(--index-line);
+			border-radius: 12px;
+			background: var(--index-paper);
+		}
+		.category-nav h2 { margin: 5px 9px 10px; color: var(--index-muted); font-size: 14px; }
+		.category-nav :global(.category-link) {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			gap: 8px;
+			box-sizing: border-box;
+			width: 100%;
+			min-height: 40px;
+			padding: 5px 9px;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--index-ink);
+			font: inherit;
+			font-size: 14px;
+			line-height: 1.35;
+			text-align: left;
+			cursor: pointer;
+		}
+		.category-nav :global(.category-link:hover),
+		.category-nav :global(.category-link[aria-pressed="true"]) { background: var(--index-tint); color: var(--index-blue); }
+		.category-nav :global(.category-link[aria-pressed="true"]) { font-weight: 700; }
+		.category-nav :global(.category-link:focus-visible) { outline: 2px solid var(--index-blue); outline-offset: -2px; }
+		.category-nav :global(.category-count) { font-variant-numeric: tabular-nums; color: var(--index-muted); font-size: 12px; }
+		.mobile-category { display: none; }
+		.result-header { display: flex; justify-content: space-between; align-items: center; }
+		.filters:not([hidden]) { grid-template-columns: minmax(0, 148px) 112px; flex: 0 1 268px; }
+		.post { padding: 16px 22px; }
+		.post h3 { font-size: 20px; }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.post { transition: none; }
+	}
+</style>
